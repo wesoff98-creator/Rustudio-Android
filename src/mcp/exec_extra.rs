@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use glam::{Mat3, Vec3};
-use rbx_dom_weak::types::{Attributes, Color3, Enum, Ref, Tags, Variant, Vector3};
+use rbx_dom_weak::types::{Attributes, Color3, Content, Enum, Ref, Tags, UDim, UDim2, Variant, Vector3};
 use rbx_dom_weak::{ustr, InstanceBuilder};
 use rustudio_core::math::Xform;
 use serde_json::{json, Value as J};
@@ -552,14 +552,78 @@ impl Editor {
                 self.mcp_writable_extra()?;
                 let id = num(a, "asset_id").ok_or("missing \"asset_id\"")? as u64;
                 let parent = self.mcp_parent_or_workspace(a)?;
-                let name = s(a, "name").map(str::to_string).unwrap_or_else(|| format!("Asset_{id}"));
-                let r = self.game.doc.insert(
-                    parent,
-                    InstanceBuilder::new("MeshPart")
-                        .with_name(&name)
-                        .with_property("MeshId", Variant::ContentId(format!("rbxassetid://{id}").into())),
-                );
-                Ok(ToolResult::json(&json!({ "path": tree::path(&self.game.doc, r), "asset_id": id })).into())
+                let name = s(a, "name").map(str::to_string);
+                // What gets inserted follows the asset's type: a Model asset is
+                // a file of instances, a Mesh a MeshPart, an image a Decal,
+                // audio a Sound, a video a VideoFrame. `prepare` is the
+                // Toolbox's own insert path (details, download, type sniff,
+                // decode), so this tool inserts what the Toolbox would insert
+                // instead of guessing a class from the id.
+                let http = self.toolbox.pool.http();
+                let ready = crate::toolbox::insert::prepare(
+                    &*http,
+                    0,
+                    crate::toolbox::model::Asset { id, ..Default::default() },
+                    crate::toolbox::insert::Target::Parent(parent),
+                    &|| false,
+                    &|_| {},
+                )
+                .map_err(|f| f.describe())?;
+                let kind = ready.kind;
+                let name = name.unwrap_or_else(|| {
+                    if ready.asset.name.is_empty() { format!("Asset_{id}") } else { ready.asset.name.clone() }
+                });
+                let label = crate::toolbox::insert::waypoint(id, kind);
+                let source_id = Variant::Int64(id as i64);
+                let uri = format!("rbxassetid://{id}");
+                let refs: Vec<Ref> = match ready.prepared {
+                    crate::toolbox::insert::Prepared::Model { mut dom, .. } => {
+                        let roots = dom.root().children().to_vec();
+                        for r in &roots {
+                            if let Some(i) = dom.get_by_ref_mut(*r) {
+                                i.properties.insert("SourceAssetId".into(), source_id.clone());
+                            }
+                        }
+                        if roots.len() == 1 && s(a, "name").is_some() {
+                            if let Some(i) = dom.get_by_ref_mut(roots[0]) {
+                                i.name = name.clone();
+                            }
+                        }
+                        self.game.doc.paste_dom_groups(dom, vec![(roots, parent)], &label)
+                    }
+                    crate::toolbox::insert::Prepared::Sound => {
+                        let b = InstanceBuilder::new("Sound")
+                            .with_name(&name)
+                            .with_property("SoundId", Variant::ContentId(uri.clone().into()))
+                            .with_property("AudioContent", Variant::Content(Content::from_uri(uri.clone())))
+                            .with_property("SourceAssetId", source_id);
+                        self.insert_built_instances(vec![b], parent, &label)
+                    }
+                    crate::toolbox::insert::Prepared::Video => {
+                        let b = InstanceBuilder::new("VideoFrame")
+                            .with_name(&name)
+                            .with_property("Video", Variant::ContentId(uri.clone().into()))
+                            .with_property("VideoContent", Variant::Content(Content::from_uri(uri.clone())))
+                            .with_property("Size", Variant::UDim2(UDim2::new(UDim::new(1.0, 0), UDim::new(1.0, 0))))
+                            .with_property("SourceAssetId", source_id);
+                        self.insert_built_instances(vec![b], parent, &label)
+                    }
+                    crate::toolbox::insert::Prepared::Font => {
+                        return Err("That asset is a font. Fonts are not inserted into a place; a TextLabel uses one through its FontFace.".into())
+                    }
+                    crate::toolbox::insert::Prepared::Plugin => {
+                        return Err("That asset is a plugin. Plugins install from the Toolbox's Plugins tab, not into a place.".into())
+                    }
+                };
+                let instances: usize = refs.iter().map(|r| self.game.doc.dom.descendants_of(*r).count()).sum();
+                Ok(ToolResult::json(&json!({
+                    "asset_id": id,
+                    "kind": format!("{kind:?}"),
+                    "name": name,
+                    "inserted": refs.iter().map(|r| tree::path(&self.game.doc, *r)).collect::<Vec<_>>(),
+                    "instances": instances,
+                }))
+                .into())
             }
             "cloud_account_info" => {
                 Ok(ToolResult::json(&json!({
@@ -2159,5 +2223,20 @@ impl Editor {
             }
         };
         Ok(ToolResult::json(&json!({ "builder": tool, "path": tree::path(&self.game.doc, created) })).into())
+    }
+}
+
+impl Editor {
+    /// Inserts built instances under `parent` as one undo step (the same path
+    /// the Toolbox's own inserts take).
+    fn insert_built_instances(&mut self, items: Vec<InstanceBuilder>, parent: Ref, label: &str) -> Vec<Ref> {
+        let mut tmp = rbx_dom_weak::WeakDom::new(InstanceBuilder::new("DataModel"));
+        let root = tmp.root_ref();
+        let mut groups = Vec::with_capacity(items.len());
+        for b in items {
+            let r = tmp.insert(root, b);
+            groups.push((vec![r], parent));
+        }
+        self.game.doc.paste_dom_groups(tmp, groups, label)
     }
 }
