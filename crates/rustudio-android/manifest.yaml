@@ -25,6 +25,16 @@ android:
       # 24/7 Discord Rich Presence background keepalive Foreground Service.
       - name: android.permission.FOREGROUND_SERVICE
       - name: android.permission.FOREGROUND_SERVICE_DATA_SYNC
+      # Android 13+: a foreground service's notification stays hidden until this
+      # is granted, and that notification is the only sign on the device that the
+      # editor's keep-alive service is running. Asked for once, when a place
+      # opens (RustudioActivity.ensureKeepAliveNotificationPermission).
+      - name: android.permission.POST_NOTIFICATIONS
+      # Lets the editor ask, once, to be exempt from Doze and One UI's background
+      # app optimizer (RustudioActivity.ensureBatteryExemption). On a Samsung
+      # phone that setting, more than the foreground service, decides whether a
+      # backgrounded app survives.
+      - name: android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
       # HapticService:SetMotor / HapticEffect:Play through Vibrator.
       - name: android.permission.VIBRATE
       # ActivityManager.moveTaskToFront: a place opened from a file manager

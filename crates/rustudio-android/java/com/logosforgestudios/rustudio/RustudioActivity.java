@@ -78,6 +78,7 @@ import android.widget.FrameLayout;
 public class RustudioActivity extends NativeActivity {
     private static final int REQ_UNKNOWN_SOURCES = 4107;
     private static final int REQ_STORAGE_PERMISSION = 4108;
+    private static final int REQ_KEEPALIVE_NOTIFICATION = 4109;
     private static final int REQ_SAF_CREATE_DOC = 0x5253;
     private static final int REQ_SAF_OPEN_DOC = 0x5254;
     private static final String PREFS_NAME = "rustudio_prefs";
@@ -110,6 +111,8 @@ public class RustudioActivity extends NativeActivity {
     private volatile long discordLastNetworkNotifyMs = 0L;
     private volatile boolean discordServiceRunning = false;
     private volatile boolean editorKeepAliveRunning = false;
+    private volatile boolean keepAliveNotificationAsked = false;
+    private volatile boolean batteryExemptionAsked = false;
 
     static {
         // Register librustudio_android.so with this ClassLoader so ART resolves
@@ -828,6 +831,10 @@ public class RustudioActivity extends NativeActivity {
             return;
         }
         editorKeepAliveRunning = active;
+        if (active) {
+            ensureKeepAliveNotificationPermission();
+            ensureBatteryExemption();
+        }
         try {
             Intent intent = new Intent(this, EditorKeepAliveService.class);
             if (active) {
@@ -845,6 +852,60 @@ public class RustudioActivity extends NativeActivity {
             editorKeepAliveRunning = false;
             android.util.Log.w("RustudioKeepAlive", "Failed to update EditorKeepAliveService (active=" + active + ")", t);
         }
+    }
+
+    /**
+     * Android 13+: a foreground service's notification stays hidden until
+     * POST_NOTIFICATIONS is granted, and that notification is the only sign on
+     * the device that the editor's keep-alive service is actually running.
+     * Asked once per process, on the UI thread, the first time a place opens.
+     */
+    private void ensureKeepAliveNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || keepAliveNotificationAsked) {
+            return;
+        }
+        keepAliveNotificationAsked = true;
+        try {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        runOnUiThread(() -> {
+            try {
+                requestPermissions(
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQ_KEEPALIVE_NOTIFICATION);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /**
+     * Asks once, the first time a place opens, to be left out of Doze and the
+     * OEM background-app optimizer. A foreground service alone does not stop a
+     * Samsung phone from reclaiming a backgrounded app; this setting does.
+     */
+    private void ensureBatteryExemption() {
+        if (batteryExemptionAsked) {
+            return;
+        }
+        batteryExemptionAsked = true;
+        runOnUiThread(() -> {
+            try {
+                android.os.PowerManager pm =
+                        (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    return;
+                }
+                Intent intent = new Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     private static int discordTransportMask(NetworkCapabilities caps) {
