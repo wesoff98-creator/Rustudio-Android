@@ -25,6 +25,7 @@ pub use rbx_dom_weak as __rbx;
 pub mod grass_stream;
 pub mod sim_clock;
 pub mod heap;
+pub mod memory_pressure;
 pub mod load_trace;
 pub mod log;
 pub mod studio_content;

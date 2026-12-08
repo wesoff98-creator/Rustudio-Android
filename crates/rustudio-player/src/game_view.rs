@@ -2517,6 +2517,11 @@ impl Game {
         } else {
             self.quality_frame_at = None;
         }
+        // Over the memory budget: one level down now, rather than the two
+        // seconds of slow frames the frame-time controller waits for.
+        if rustudio_core::memory_pressure::take_down() {
+            self.automatic_quality.squeeze(1);
+        }
         let quality = self.quality_profile();
         // WireframeHandleAdornments (domains/world_misc.rs).
         let (wire_lines, wire_texts) = rustudio_engine::runtime::domains::world::misc::wire_geometry(&self.doc);
@@ -2554,29 +2559,18 @@ impl Game {
                 scale = (MOBILE_PLAY_MAX_PX / px).sqrt().clamp(0.55, 1.0);
             }
         }
-        let desired_size = size.map(|n| (n as f32 * scale).round().max(1.0) as u32);
+        size = size.map(|n| (n as f32 * scale).round().max(1.0) as u32);
         let sep_dragged = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("egui_dock_separator_dragged")).unwrap_or(false));
-        let rect_unchanged = self.last_render_target[0] > 0
-            && self.last_render_target[1] > 0
-            && desired_size[0].abs_diff(self.last_render_target[0]) <= 2
-            && desired_size[1].abs_diff(self.last_render_target[1]) <= 2;
-        size = if sep_dragged && self.last_render_target[0] > 0 && self.last_render_target[1] > 0 {
-            self.last_render_target
-        } else {
-            desired_size
-        };
+        if sep_dragged && self.last_render_target[0] > 0 && self.last_render_target[1] > 0 {
+            size = self.last_render_target;
+        }
         self.last_render_scale = scale;
         self.last_render_target = size;
-        // Only reuse the cached texture when viewport dimensions are unchanged (e.g., floating
-        // window drag over an intact 3D view). When a dock separator resizes the 3D viewport,
-        // keep the frozen render target (zero Vulkan reallocation) and re-render with the new
-        // `rrect` aspect ratio (matching v1.0.8: zero geometric stretching, aligned gizmos).
-        let cached_drag_tex = if sep_dragged && rect_unchanged && !self.is_playing() {
+        let cached_drag_tex = if sep_dragged && !self.is_playing() {
             self.renderer.as_ref().and_then(|r| r.texture_id)
         } else {
             None
         };
-        self.used_cached_drag_tex = cached_drag_tex.is_some();
         let vp_render = rustudio_core::bench::scope("vp_render");
         let tex = if let Some(cached) = cached_drag_tex {
             Some(cached)
@@ -2889,7 +2883,9 @@ impl Game {
         dt: f32,
         extra_world_batches: &[rustudio_render::world_gui::GuiBatch],
     ) {
-        if !self.is_playing() && self.used_cached_drag_tex {
+        if !self.is_playing()
+            && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("egui_dock_separator_dragged")).unwrap_or(false))
+        {
             return;
         }
         // ParticleEmitters, Beams and Trails: triangles in the same pass, after
@@ -4799,26 +4795,6 @@ fn draw_device_emulator_chrome(
         1 => paint_iphone_15_frame(painter, screen, chassis, cur_landscape),
         2 => paint_pixel_7_frame(painter, screen, chassis, cur_landscape),
         _ => paint_ipad_pro_frame(painter, screen, chassis),
-    }
-
-    // Subtle non-interactive TopBar guide (58 logical pt) matching Playtest CoreUISafeInsets.
-    let disp_scale = rustudio_engine::gui::Gui::active_display_scale(rect, false);
-    let topbar_h = (58.0 * disp_scale).min(screen.height() * 0.25);
-    if topbar_h >= 6.0 {
-        let bar_r = Rect::from_min_size(screen.min, egui::vec2(screen.width(), topbar_h));
-        painter.rect_filled(bar_r, 0.0, Color32::from_rgba_unmultiplied(18, 22, 30, 42));
-        let pill_h = (topbar_h * 0.62).clamp(6.0, 36.0);
-        let pill_y = screen.min.y + (topbar_h - pill_h) * 0.5;
-        let pad_x = (12.0 * disp_scale).max(4.0);
-        let pill1 = Rect::from_min_size(Pos2::new(screen.min.x + pad_x, pill_y), egui::vec2(pill_h, pill_h));
-        let pill2 = Rect::from_min_size(Pos2::new(pill1.max.x + pad_x * 0.6, pill_y), egui::vec2(pill_h, pill_h));
-        let pill_col = Color32::from_rgba_unmultiplied(235, 240, 250, 46);
-        painter.rect_filled(pill1, pill_h * 0.5, pill_col);
-        painter.rect_filled(pill2, pill_h * 0.5, pill_col);
-        painter.line_segment(
-            [Pos2::new(screen.min.x, bar_r.max.y), Pos2::new(screen.max.x, bar_r.max.y)],
-            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
-        );
     }
 
     let mut bar_took = false;

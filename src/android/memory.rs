@@ -165,6 +165,11 @@ pub fn tick(doing: &str) {
         if let Ok(mut r) = READOUT.lock() {
             *r = Some(format!("{mb}/{budget} MB"));
         }
+        if now_pressure == Pressure::Over {
+            // One step down a second while it stays over: the renderer's
+            // quality controller takes it on the next frame drawn.
+            rustudio_core::memory_pressure::request_down();
+        }
         if w.pressure != Some(now_pressure) {
             w.pressure = Some(now_pressure);
             let doing = if doing.is_empty() { String::new() } else { format!(", {doing}") };

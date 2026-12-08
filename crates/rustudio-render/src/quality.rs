@@ -208,6 +208,29 @@ impl Automatic {
         Profile(fixed.unwrap_or(self.level))
     }
 
+    /// Steps the level down by `levels` now, outside the frame-time
+    /// controller: the editor is over its memory budget (memory_pressure.rs)
+    /// and waiting the two seconds the controller needs is how the GPU came
+    /// to refuse an allocation. The backoff doubles so the controller does
+    /// not climb straight back into the same pressure.
+    pub fn squeeze(&mut self, levels: u8) {
+        if levels == 0 {
+            return;
+        }
+        let to = self.level.saturating_sub(levels).max(1);
+        if to == self.level {
+            return;
+        }
+        log::info!(target: "rustudio::gpu", "quality: level {} -> {} (over the memory budget)", self.level, to);
+        self.level = to;
+        self.times = History::default();
+        self.averages = History::default();
+        self.render_times = History::default();
+        self.over_budget = 0;
+        self.backoff = self.backoff.saturating_mul(2).max(2);
+        self.last_up = false;
+    }
+
     /// Feed the interval between consecutive rendered frames in milliseconds.
     /// An edit viewport can sleep until input arrives, so idle gaps must not
     /// become render-pressure samples.
