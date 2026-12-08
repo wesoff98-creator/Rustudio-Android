@@ -38,6 +38,9 @@ static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
 /// Highest pending `onTrimMemory` level (>= 10), or 0 when none is pending.
 static TRIM_LEVEL: AtomicI32 = AtomicI32::new(0);
 static BACKGROUNDED: AtomicBool = AtomicBool::new(false);
+/// The editor's foreground keep-alive service is running
+/// (`EditorKeepAliveService.java`): a place is open.
+static EDITOR_KEEPALIVE: AtomicBool = AtomicBool::new(false);
 /// `run_native` has returned.
 pub static LOOP_DONE: AtomicBool = AtomicBool::new(false);
 /// [`hook`] ran: the process has its activity, the one the editor's loop
@@ -186,6 +189,39 @@ pub fn on_java_lifecycle(state: i32) {
             super::sensors::set_backgrounded(false);
         }
         _ => {}
+    }
+}
+
+/// Starts or stops the foreground service that keeps the editor's process
+/// alive in the background (`EditorKeepAliveService.java`), so switching to
+/// another app and coming back finds the place still loaded instead of a cold
+/// start from the autosave.
+///
+/// Called once a frame with the current answer; the JNI call happens only when
+/// that answer changes. `active` is true while a place is open: the start
+/// screen has nothing worth keeping, and the notification the service needs is
+/// a cost worth paying only for an open place.
+pub fn set_editor_keepalive(active: bool) {
+    if EDITOR_KEEPALIVE.swap(active, Ordering::AcqRel) == active {
+        return;
+    }
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    let res = crate::android::jni::with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("setEditorKeepAliveServiceActive"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(active)],
+        )?;
+        Ok(())
+    });
+    match res {
+        Ok(()) => log::info!("editor keep-alive service active={active}"),
+        Err(e) => {
+            log::warn!("editor keep-alive: could not reach the Activity (active={active}): {e}");
+            EDITOR_KEEPALIVE.store(!active, Ordering::Release);
+        }
     }
 }
 

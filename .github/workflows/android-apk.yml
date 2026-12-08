@@ -399,6 +399,17 @@ jobs:
                       f"{{{ANDROID_NS}}}foregroundServiceType": "dataSync",
                   })
 
+              # 5. Register EditorKeepAliveService (foreground keep-alive while a place is open,
+              # so a backgrounded editor is not the first process the low-memory killer takes)
+              keepalive_cls = "com.logosforgestudios.rustudio.EditorKeepAliveService"
+              existing_keepalive = [s for s in app_el.findall("service") if s.attrib.get(a_name) == keepalive_cls]
+              if not existing_keepalive:
+                  ET.SubElement(app_el, "service", {
+                      a_name: keepalive_cls,
+                      f"{{{ANDROID_NS}}}exported": "false",
+                      f"{{{ANDROID_NS}}}foregroundServiceType": "dataSync",
+                  })
+
           tree.write(path, encoding="utf-8", xml_declaration=True)
           PYMANIFEST
           java -jar /tmp/apktool.jar b --use-aapt2 /tmp/apk-decoded -o /tmp/apk-manifest-patched.apk
@@ -610,6 +621,7 @@ jobs:
             "android.permission.MANAGE_DOCUMENTS" \
             "android.content.action.DOCUMENTS_PROVIDER" \
             "com.logosforgestudios.rustudio.DiscordPresenceService" \
+            "com.logosforgestudios.rustudio.EditorKeepAliveService" \
             "android.permission.FOREGROUND_SERVICE" \
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC" \
             "extractNativeLibs"; do

@@ -7325,6 +7325,11 @@ impl RustudioApp {
                 };
             }
             crate::android::memory::tick(&self.last_memory_doing.2);
+            // A place is open: keep the process alive in the background, so
+            // coming back lands in the same editor, edits and all
+            // (EditorKeepAliveService.java, src/android/lifecycle.rs).
+            let is_start = self.ed.start.visible && self.ed.game.doc.id == self.ed.start.doc_id;
+            crate::android::lifecycle::set_editor_keepalive(!is_start);
         }
     }
 }

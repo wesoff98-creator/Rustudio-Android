@@ -109,6 +109,7 @@ public class RustudioActivity extends NativeActivity {
     private volatile int discordLastTransportMask = -1;
     private volatile long discordLastNetworkNotifyMs = 0L;
     private volatile boolean discordServiceRunning = false;
+    private volatile boolean editorKeepAliveRunning = false;
 
     static {
         // Register librustudio_android.so with this ClassLoader so ART resolves
@@ -817,6 +818,35 @@ public class RustudioActivity extends NativeActivity {
         }
     }
 
+    /**
+     * Called from Rust JNI (src/android/lifecycle.rs) when a place opens or
+     * closes, so the editor's foreground keep-alive service runs only while
+     * there is editor state worth keeping in memory.
+     */
+    public void setEditorKeepAliveServiceActive(final boolean active) {
+        if (editorKeepAliveRunning == active) {
+            return;
+        }
+        editorKeepAliveRunning = active;
+        try {
+            Intent intent = new Intent(this, EditorKeepAliveService.class);
+            if (active) {
+                intent.setAction(EditorKeepAliveService.ACTION_START);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(intent);
+                } else {
+                    startService(intent);
+                }
+            } else {
+                intent.setAction(EditorKeepAliveService.ACTION_STOP);
+                stopService(intent);
+            }
+        } catch (Throwable t) {
+            editorKeepAliveRunning = false;
+            android.util.Log.w("RustudioKeepAlive", "Failed to update EditorKeepAliveService (active=" + active + ")", t);
+        }
+    }
+
     private static int discordTransportMask(NetworkCapabilities caps) {
         if (caps == null) {
             return 0;
@@ -1350,6 +1380,7 @@ public class RustudioActivity extends NativeActivity {
         unregisterDiscordNetworkCallback();
         if (isFinishing()) {
             setDiscordPresenceServiceActive(false);
+            setEditorKeepAliveServiceActive(false);
         }
         super.onDestroy();
     }
@@ -1495,6 +1526,7 @@ public class RustudioActivity extends NativeActivity {
      */
     public void exitApp() {
         setDiscordPresenceServiceActive(false);
+        setEditorKeepAliveServiceActive(false);
         try {
             if (Build.VERSION.SDK_INT >= 21) {
                 finishAndRemoveTask();
