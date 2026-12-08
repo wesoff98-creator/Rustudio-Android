@@ -19,6 +19,12 @@ use super::settings::normalize_relay_url;
 const RELAY_REREGISTER_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 const RELAY_DELETE_TIMEOUT: Duration = Duration::from_secs(5);
+/// A failed relay registration is retried this soon (30 minutes is for a
+/// mapping that is alive).
+const RELAY_RETRY: Duration = Duration::from_secs(30);
+/// Consecutive failed connects to the tunnel host before the tunnel is
+/// reported dead: about 30 seconds at the pool's 600 ms spacing.
+const DEAD_AFTER_CONNECT_FAILURES: u32 = 50;
 
 #[derive(Clone, Debug, Default)]
 pub struct TunnelState {
@@ -233,20 +239,42 @@ fn run_tunnel(
         .ok();
 
     let pool_size = max_conn.clamp(1, 6);
+    // The public URL localtunnel hands out dies on its own (its server closes
+    // the host). The pool used to retry such a URL forever, so the relay kept
+    // answering 503 with the editor open and healthy. Past the threshold the
+    // tunnel reports itself dead and the editor builds a new one, which gets a
+    // new URL and re-registers it with the relay.
+    let failures = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let dead = Arc::new(AtomicBool::new(false));
     let mut workers = Vec::with_capacity(pool_size);
     for _ in 0..pool_size {
         let stop_w = stop.clone();
         let host_w = host.clone();
+        let failures_w = failures.clone();
+        let dead_w = dead.clone();
+        let state_w = state.clone();
         workers.push(thread::spawn(move || {
-            while !stop_w.load(Ordering::Relaxed) {
+            while !stop_w.load(Ordering::Relaxed) && !dead_w.load(Ordering::Relaxed) {
                 match TcpStream::connect((host_w.as_str(), remote_port)) {
                     Ok(remote) => {
+                        failures_w.store(0, Ordering::Relaxed);
                         let _ = remote.set_nodelay(true);
                         if bridge_once(remote, local_port, &stop_w).is_err() {
                             thread::sleep(Duration::from_millis(250));
                         }
                     }
                     Err(_) => {
+                        let n = failures_w.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n >= DEAD_AFTER_CONNECT_FAILURES {
+                            dead_w.store(true, Ordering::Relaxed);
+                            if let Ok(mut g) = state_w.lock() {
+                                g.running = false;
+                                g.connecting = false;
+                                g.error = Some(
+                                    "the public tunnel stopped accepting connections".into(),
+                                );
+                            }
+                        }
                         thread::sleep(Duration::from_millis(600));
                     }
                 }
@@ -268,17 +296,20 @@ fn run_relay_keeper(
     state: &Mutex<TunnelState>,
     relay: &Mutex<RelayConfig>,
 ) {
-    let mut last_attempt: Option<Instant> = None;
+    let mut next_due: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         let forced = reregister_now.swap(false, Ordering::Relaxed);
-        let due = last_attempt.map_or(true, |t| t.elapsed() >= RELAY_REREGISTER_INTERVAL);
+        let due = next_due.is_none_or(|t| Instant::now() >= t);
         if forced || due {
             let cfg = match relay.lock() {
                 Ok(g) => g.clone(),
                 Err(_) => break,
             };
             let res = register_with_relay(&cfg, mcp_url);
-            last_attempt = Some(Instant::now());
+            // A failed registration used to wait the full 30 minutes before
+            // trying again, so one bad moment left the relay answering 503 for
+            // the rest of the session. A failure is retried in 30 seconds.
+            next_due = Some(Instant::now() + if res.is_ok() { RELAY_REREGISTER_INTERVAL } else { RELAY_RETRY });
             if !stop.load(Ordering::Relaxed) {
                 if let Ok(mut g) = state.lock() {
                     g.permanent_url = Some(cfg.permanent_url());

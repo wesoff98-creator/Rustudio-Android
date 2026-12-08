@@ -167,6 +167,9 @@ pub struct Mcp {
     pub(crate) confirm: VecDeque<(Job, u64, Instant)>,
     pub panel_open: bool,
     pub tunnel: Option<tunnel::PublicTunnel>,
+    /// When the current tunnel first reported itself dead; the editor builds a
+    /// fresh one after a grace period.
+    tunnel_dead_since: Option<Instant>,
     pub tab: ui::Tab,
     pub output: OutputMirror,
     next_id: u64,
@@ -197,6 +200,7 @@ impl Default for Mcp {
             confirm: VecDeque::new(),
             panel_open: false,
             tunnel: None,
+            tunnel_dead_since: None,
             tab: ui::Tab::Settings,
             output: OutputMirror::default(),
             next_id: 1,
@@ -364,6 +368,25 @@ impl Mcp {
         }
         if !want {
             self.error = None;
+        }
+        // A tunnel whose host stopped accepting connections says so
+        // (src/mcp/tunnel.rs). Nothing rebuilt it before, so the relay kept
+        // answering 503 for the rest of the session with the editor open and
+        // healthy: drop it here after a short grace period and let the block
+        // below start a new one, with a new URL, in the same frame.
+        if let Some(t) = self.tunnel.as_ref() {
+            let st = t.snapshot();
+            if !st.running && st.error.is_some() {
+                let since = *self.tunnel_dead_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= std::time::Duration::from_secs(30) {
+                    self.tunnel = None;
+                    self.tunnel_dead_since = None;
+                }
+            } else {
+                self.tunnel_dead_since = None;
+            }
+        } else {
+            self.tunnel_dead_since = None;
         }
         // The tunnel, when it was left on: before this, every restart needed
         // the panel's button again, and until it was pressed the relay answered
