@@ -43,6 +43,7 @@ mod native_loop;
 pub mod android;
 pub mod editor_joystick;
 pub mod graphics_settings;
+pub mod memory_budget;
 pub mod mobile_windows;
 pub mod perf_overlay;
 pub mod browser;

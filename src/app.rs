@@ -4261,6 +4261,15 @@ impl Editor {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(if self.fps >= 0.5 { format!("{:.0} fps", self.fps) } else { "idle".into() }).color(theme::current().text_dim));
+                // Resident memory against the device's budget
+                // (src/android/memory.rs): the figure that matters on a
+                // phone whose GPU refuses allocations when it runs out.
+                #[cfg(target_os = "android")]
+                if let Some(memory) = crate::android::memory::readout() {
+                    ui.label(RichText::new(memory).color(theme::current().text_dim))
+                        .on_hover_text("memory the editor holds / the budget for this device");
+                    ui.separator();
+                }
                 ui.separator();
                 let mut vsync = matches!(rustudio_core::rustudio_settings::performance_value("present"), "fifo" | "vsync");
                 let resp = ui

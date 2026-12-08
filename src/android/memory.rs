@@ -15,7 +15,16 @@
 //! system starts ending background processes). When the system sends the
 //! low-memory notice (`Activity.onLowMemory`, hooked in lifecycle.rs) the
 //! free heap pages go back at once (`heap::trim`) and a line says so.
+//!
+//! The budget ([`budget_for`]): a quarter of the device's memory, at least
+//! 640 MB and at most 1400 MB, so a 4 GB phone (about 3.7 GB reported) may
+//! hold 925 MB. Past 90% of it a line says the editor is tight; at the
+//! budget itself the free heap pages go back (`heap::trim`) and a warning
+//! says so, which is the point where the GPU started refusing allocations
+//! and the editor died (#28, #25). [`readout`] is the same figure for the
+//! status bar: "812/925 MB".
 
+use crate::memory_budget::{budget_for, pressure, Pressure};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -30,7 +39,19 @@ struct Watch {
     read: Instant,
     /// The size the last line reported, and when.
     logged: Option<(u64, Instant)>,
+    /// The device's budget once it is known, and the last pressure logged
+    /// (a change, not every reading, is what gets a line).
+    budget: Option<u64>,
+    pressure: Option<Pressure>,
 }
+
+/// The status bar's figure: "812/925 MB", or none until the device's
+/// memory is known.
+pub fn readout() -> Option<String> {
+    READOUT.lock().ok()?.clone()
+}
+
+static READOUT: Mutex<Option<String>> = Mutex::new(None);
 
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 
@@ -126,12 +147,41 @@ pub fn tick(doing: &str) {
         );
     }
     let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let w = w.get_or_insert_with(|| Watch { read: now - EVERY, logged: None });
+    let w = w.get_or_insert_with(|| Watch { read: now - EVERY, logged: None, budget: None, pressure: None });
     if now.duration_since(w.read) < EVERY {
         return;
     }
     w.read = now;
     let Some(mb) = resident_mb() else { return };
+    // The budget, from the device once (a phone's is fixed for the run).
+    if w.budget.is_none() {
+        w.budget = device_memory().map(|d| budget_for(d.total_mb));
+        if let Some(budget) = w.budget {
+            log::info!("memory: budget {budget} MB resident for this device");
+        }
+    }
+    if let Some(budget) = w.budget {
+        let now_pressure = pressure(mb, budget);
+        if let Ok(mut r) = READOUT.lock() {
+            *r = Some(format!("{mb}/{budget} MB"));
+        }
+        if w.pressure != Some(now_pressure) {
+            w.pressure = Some(now_pressure);
+            let doing = if doing.is_empty() { String::new() } else { format!(", {doing}") };
+            match now_pressure {
+                Pressure::Over => {
+                    // The point where wgpu's own buffer mapping started
+                    // panicking: give back what the allocator can.
+                    rustudio_core::heap::trim();
+                    log::warn!("memory: over the {budget} MB budget at {mb} MB resident{doing}; trimmed caches");
+                }
+                Pressure::Tight => {
+                    log::info!("memory: {mb} MB resident, close to the {budget} MB budget{doing}");
+                }
+                Pressure::Comfortable => {}
+            }
+        }
+    }
     let first = w.logged.is_none();
     let line = match w.logged {
         None => true,
@@ -154,3 +204,4 @@ pub fn tick(doing: &str) {
     log::info!("memory: {mb} MB resident{change}{doing}{device}");
     w.logged = Some((mb, now));
 }
+
