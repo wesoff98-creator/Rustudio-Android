@@ -225,6 +225,35 @@ pub fn set_editor_keepalive(active: bool) {
     }
 }
 
+/// The MCP tunnel holds a partial wake lock while it runs
+/// (`RustudioActivity.setTunnelWakeLock`): its threads are not the frame
+/// loop, so with the screen off the CPU would otherwise sleep between a
+/// client's request and the answer, and the relay times the call out.
+static TUNNEL_WAKELOCK: AtomicBool = AtomicBool::new(false);
+
+/// Called once a frame with the current answer; the JNI call happens only
+/// when it changes.
+pub fn set_tunnel_wakelock(on: bool) {
+    if TUNNEL_WAKELOCK.swap(on, Ordering::AcqRel) == on {
+        return;
+    }
+    use jni::objects::JValue;
+    use jni::{jni_sig, jni_str};
+    let res = crate::android::jni::with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("setTunnelWakeLock"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(on)],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = res {
+        log::warn!("mcp tunnel wake lock: could not reach the Activity (on={on}): {e}");
+        TUNNEL_WAKELOCK.store(!on, Ordering::Release);
+    }
+}
+
 /// Returns and clears the highest pending `onTrimMemory` level (>= 10), if any.
 pub fn take_trim_level() -> Option<i32> {
     let level = TRIM_LEVEL.swap(0, Ordering::SeqCst);

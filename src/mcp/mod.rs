@@ -281,6 +281,8 @@ impl Mcp {
     pub fn toggle_public_tunnel(&mut self) {
         if self.tunnel.is_some() {
             self.tunnel = None;
+            self.settings.tunnel_on = false;
+            self.save_settings();
             return;
         }
         if let Some(port) = self.port() {
@@ -294,6 +296,8 @@ impl Mcp {
                 self.settings.connect_code.clone(),
                 self.settings.token.clone(),
             ));
+            self.settings.tunnel_on = true;
+            self.save_settings();
         }
     }
 
@@ -361,6 +365,28 @@ impl Mcp {
         if !want {
             self.error = None;
         }
+        // The tunnel, when it was left on: before this, every restart needed
+        // the panel's button again, and until it was pressed the relay answered
+        // 503 with the phone reachable the whole time.
+        if want && self.server.is_some() && self.settings.tunnel_on && self.tunnel.is_none() {
+            if let Some(port) = self.port() {
+                if !self.settings.require_token {
+                    self.settings.require_token = true;
+                    self.save_settings();
+                }
+                self.tunnel = Some(tunnel::PublicTunnel::start(
+                    port,
+                    self.settings.relay_url.clone(),
+                    self.settings.connect_code.clone(),
+                    self.settings.token.clone(),
+                ));
+            }
+        }
+        // The tunnel's threads are not the frame loop: hold the CPU awake for
+        // them while it runs, so a call answered with the screen off is not
+        // delayed until the next wake.
+        #[cfg(target_os = "android")]
+        crate::android::lifecycle::set_tunnel_wakelock(self.tunnel.is_some());
     }
 
     fn stop_server(&mut self) {

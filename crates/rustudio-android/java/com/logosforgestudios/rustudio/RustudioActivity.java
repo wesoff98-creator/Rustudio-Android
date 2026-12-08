@@ -113,6 +113,7 @@ public class RustudioActivity extends NativeActivity {
     private volatile boolean editorKeepAliveRunning = false;
     private volatile boolean keepAliveNotificationAsked = false;
     private volatile boolean batteryExemptionAsked = false;
+    private android.os.PowerManager.WakeLock tunnelWakeLock = null;
 
     static {
         // Register librustudio_android.so with this ClassLoader so ART resolves
@@ -908,6 +909,35 @@ public class RustudioActivity extends NativeActivity {
         });
     }
 
+    /**
+     * Called from Rust JNI (src/android/lifecycle.rs) while the MCP tunnel runs:
+     * a partial wake lock keeps the CPU awake for the tunnel's own threads when
+     * the screen is off, so a client's call is answered instead of waiting for
+     * the next wake. Released the moment the tunnel stops, on the UI thread.
+     */
+    public void setTunnelWakeLock(final boolean on) {
+        runOnUiThread(() -> {
+            try {
+                if (on) {
+                    if (tunnelWakeLock == null || !tunnelWakeLock.isHeld()) {
+                        android.os.PowerManager pm =
+                                (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                        if (pm == null) {
+                            return;
+                        }
+                        tunnelWakeLock = pm.newWakeLock(
+                                android.os.PowerManager.PARTIAL_WAKE_LOCK, "rustudio:mcp-tunnel");
+                        tunnelWakeLock.setReferenceCounted(false);
+                        tunnelWakeLock.acquire();
+                    }
+                } else if (tunnelWakeLock != null && tunnelWakeLock.isHeld()) {
+                    tunnelWakeLock.release();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     private static int discordTransportMask(NetworkCapabilities caps) {
         if (caps == null) {
             return 0;
@@ -1442,6 +1472,7 @@ public class RustudioActivity extends NativeActivity {
         if (isFinishing()) {
             setDiscordPresenceServiceActive(false);
             setEditorKeepAliveServiceActive(false);
+            setTunnelWakeLock(false);
         }
         super.onDestroy();
     }
@@ -1588,6 +1619,7 @@ public class RustudioActivity extends NativeActivity {
     public void exitApp() {
         setDiscordPresenceServiceActive(false);
         setEditorKeepAliveServiceActive(false);
+        setTunnelWakeLock(false);
         try {
             if (Build.VERSION.SDK_INT >= 21) {
                 finishAndRemoveTask();

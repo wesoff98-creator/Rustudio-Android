@@ -149,6 +149,11 @@ pub struct McpSettings {
     /// Permanent 100-character URL-safe connect code (`rs_` + 97 random alphanumeric chars).
     #[serde(default)]
     pub connect_code: String,
+    /// The public tunnel was left on. It is started again at launch, so the
+    /// relay keeps answering after a restart instead of needing the panel's
+    /// button before the phone is reachable again.
+    #[serde(default)]
+    pub tunnel_on: bool,
     /// Base URL of the Rustudio MCP relay (e.g. `https://rustudio-mcp.vercel.app`).
     #[serde(default = "default_relay_url")]
     pub relay_url: String,
@@ -168,6 +173,7 @@ impl Default for McpSettings {
             require_token: true,
             token: String::new(),
             connect_code: String::new(),
+            tunnel_on: false,
             relay_url: default_relay_url(),
             groups: Groups::default(),
             confirm: Confirm::Live,

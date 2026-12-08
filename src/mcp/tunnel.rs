@@ -184,16 +184,28 @@ fn run_tunnel(
     state: Arc<Mutex<TunnelState>>,
     relay: Arc<Mutex<RelayConfig>>,
 ) {
-    let reg = register_tunnel();
-    let (host, remote_port, url, max_conn) = match reg {
-        Ok(v) => v,
-        Err(e) => {
-            if let Ok(mut g) = state.lock() {
-                g.running = false;
-                g.connecting = false;
-                g.error = Some(e);
+    // Registering with localtunnel fails on a bad moment (its service is busy,
+    // the network is still coming up after a restart). It used to end the
+    // tunnel for good, with the relay then answering 503 until someone pressed
+    // the button again; now it keeps trying while the tunnel is meant to be on.
+    let (host, remote_port, url, max_conn) = loop {
+        match register_tunnel() {
+            Ok(v) => break v,
+            Err(e) => {
+                if stop.load(Ordering::Relaxed) {
+                    if let Ok(mut g) = state.lock() {
+                        g.running = false;
+                        g.connecting = false;
+                    }
+                    return;
+                }
+                if let Ok(mut g) = state.lock() {
+                    g.running = true;
+                    g.connecting = true;
+                    g.error = Some(e);
+                }
+                thread::sleep(Duration::from_secs(15));
             }
-            return;
         }
     };
     let mcp_url = format!("{}/mcp", url.trim_end_matches('/'));

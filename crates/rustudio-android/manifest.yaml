@@ -35,6 +35,9 @@ android:
       # phone that setting, more than the foreground service, decides whether a
       # backgrounded app survives.
       - name: android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+      # A partial wake lock while the MCP tunnel runs, so its threads can
+      # answer a call with the screen off instead of waiting for the next wake.
+      - name: android.permission.WAKE_LOCK
       # HapticService:SetMotor / HapticEffect:Play through Vibrator.
       - name: android.permission.VIBRATE
       # ActivityManager.moveTaskToFront: a place opened from a file manager
