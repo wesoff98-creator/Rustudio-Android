@@ -2068,6 +2068,7 @@ impl Editor {
         }
         let has_extra_batches = !self.plugin_ui.core_world_batches().is_empty();
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("rustudio_has_extra_world_batches"), has_extra_batches));
+        let _view = rustudio_core::bench::scope("viewport_draw");
         self.game.draw_world(&ctx, &painter, rect, lines, &overlay, self.harness.run.started);
         if self.game.viewport_drawn {
             crate::note_3d_renderer_frame_ok();

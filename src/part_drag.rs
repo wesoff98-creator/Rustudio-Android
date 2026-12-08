@@ -839,6 +839,9 @@ impl Editor {
             }
             return;
         }
+        // The per-frame cost of carrying parts, in the profiler with
+        // `frame` and `scene_sync` (#35: moving a part drops the frame rate).
+        let _drag = rustudio_core::bench::scope("part_drag");
         let hit = self.drag_hit(&ray, &d.carried);
         let opts = self.drag_opts(d.shift, d.alt);
         let mut free = d.free.clone();

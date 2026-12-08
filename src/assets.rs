@@ -1069,6 +1069,8 @@ impl AssetStore {
         }
         let mut got = std::mem::take(&mut self.early);
         got.extend(self.rx.try_iter());
+        // The failures of this batch, reported once at the end (below).
+        let mut missing: Vec<(u64, String)> = Vec::new();
         for (a, r) in got {
             self.pending.retain(|p| *p != a);
             match r {
@@ -1096,11 +1098,25 @@ impl AssetStore {
                                 .to_string(),
                         );
                     }
-                    self.messages
-                        .push(format!("Asset {} could not be downloaded: {e}", a.id));
+                    missing.push((a.id, e.clone()));
                     self.failed.insert(a, e);
                 }
             }
+        }
+        // One line for the batch, not one per asset: a store model brings
+        // dozens of meshes that fail the same way (a Creator Store pack whose
+        // meshes are not approved for the requester, #24), and a line each
+        // is what made the Output panel unreadable there.
+        if !missing.is_empty() {
+            let n = missing.len();
+            let ids: Vec<String> = missing.iter().take(4).map(|(id, _)| id.to_string()).collect();
+            let more = if n > ids.len() { format!(", and {} more", n - ids.len()) } else { String::new() };
+            let why = &missing[0].1;
+            self.messages.push(format!(
+                "{n} asset{} could not be downloaded ({}{more}): {why}",
+                if n == 1 { "" } else { "s" },
+                ids.join(", ")
+            ));
         }
         done
     }
