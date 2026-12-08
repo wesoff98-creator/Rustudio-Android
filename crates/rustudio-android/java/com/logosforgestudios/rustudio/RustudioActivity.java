@@ -938,6 +938,48 @@ public class RustudioActivity extends NativeActivity {
         });
     }
 
+    /**
+     * The active network's DNS servers, comma-separated (empty when unknown).
+     * Rust calls this (src/android/dns.rs) when the system resolver fails: a
+     * device can answer "No address associated with hostname" for every name
+     * while every other app on it is online, and then a direct query to these
+     * servers is the only way left to reach Roblox.
+     */
+    public String activeDnsServers() {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return "";
+            }
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) {
+                return "";
+            }
+            android.net.LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (java.net.InetAddress a : lp.getDnsServers()) {
+                if (a == null) {
+                    continue;
+                }
+                String ip = a.getHostAddress();
+                if (ip == null || ip.isEmpty()) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(ip);
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private static int discordTransportMask(NetworkCapabilities caps) {
         if (caps == null) {
             return 0;

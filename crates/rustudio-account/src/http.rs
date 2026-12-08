@@ -259,15 +259,66 @@ fn sleep_before_retry<S: FnMut(Duration)>(
     true
 }
 
+/// A last-resort name resolver, installed by the app on Android
+/// (src/android/dns.rs): it asks the active link's own DNS servers directly
+/// when the system resolver cannot answer. None on desktop.
+static DNS_FALLBACK: std::sync::OnceLock<
+    Box<dyn Fn(&str) -> Result<Vec<std::net::IpAddr>, String> + Send + Sync>,
+> = std::sync::OnceLock::new();
+
+/// Installs the last-resort resolver (see `DNS_FALLBACK`).
+pub fn set_dns_fallback(
+    f: impl Fn(&str) -> Result<Vec<std::net::IpAddr>, String> + Send + Sync + 'static,
+) {
+    let _ = DNS_FALLBACK.set(Box::new(f));
+}
+
 #[derive(Debug, Default)]
 struct V4First(DefaultResolver);
 
 impl Resolver for V4First {
     fn resolve(&self, uri: &ureq::http::Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let mut addrs = self.0.resolve(uri, config, timeout)?;
-        // (stable: each family keeps the resolver's order)
-        addrs.sort_by_key(|a| a.is_ipv6());
-        Ok(addrs)
+        match self.0.resolve(uri, config, timeout) {
+            Ok(mut addrs) => {
+                // (stable: each family keeps the resolver's order)
+                addrs.sort_by_key(|a| a.is_ipv6());
+                Ok(addrs)
+            }
+            Err(e) => {
+                // A phone can answer "No address associated with hostname" for
+                // every name while every other app is online. Before giving up,
+                // ask the link's own DNS servers directly, and say in the log
+                // which layer answered (or that neither did).
+                let host = uri.authority().map(|a| a.host().to_string()).unwrap_or_default();
+                let port = uri
+                    .authority()
+                    .and_then(|a| a.port_u16())
+                    .unwrap_or_else(|| if uri.scheme_str() == Some("http") { 80 } else { 443 });
+                if let Some(f) = DNS_FALLBACK.get() {
+                    match f(&host) {
+                        Ok(ips) if !ips.is_empty() => {
+                            let mut sorted: Vec<std::net::SocketAddr> =
+                                ips.into_iter().map(|ip| std::net::SocketAddr::new(ip, port)).collect();
+                            sorted.sort_by_key(|a| a.is_ipv6());
+                            let mut out = self.empty();
+                            for addr in sorted.into_iter().take(16) {
+                                let _ = out.push(addr);
+                            }
+                            if !out.is_empty() {
+                                return Ok(out);
+                            }
+                        }
+                        Ok(_) => eprintln!(
+                            "[Warn] dns: {host}: the system resolver failed ({e}); the DNS fallback found no address"
+                        ),
+                        Err(why) => eprintln!(
+                            "[Warn] dns: {host}: the system resolver failed ({e}); the DNS fallback failed too ({why})"
+                        ),
+                    }
+                }
+                Err(e)
+            }
+        }
     }
 }
 

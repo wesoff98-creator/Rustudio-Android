@@ -37,6 +37,7 @@ mod assets;
 pub mod bootstrapper;
 pub mod clipboard;
 pub mod crash_export;
+pub mod dns;
 pub mod intent;
 pub mod jni;
 pub mod ime_bridge;
@@ -160,6 +161,9 @@ pub fn run(app: AndroidApp) {
     }
     init_dirs(&app);
     export_env();
+    // A last-resort resolver for a device whose getaddrinfo refuses every
+    // name while the rest of the phone is online (src/android/dns.rs).
+    dns::install();
     // Install crash hooks immediately after dirs/env so early JNI/GPU/startup crashes are captured,
     // and export any pending crash reports from the previous session to Downloads right away.
     crate::crash::install();
