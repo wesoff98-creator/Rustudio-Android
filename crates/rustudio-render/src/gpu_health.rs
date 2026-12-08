@@ -85,3 +85,53 @@ pub fn check() {
         panic!("{why}. Update the graphics driver; WGPU_BACKEND=dx12 or WGPU_BACKEND=vulkan picks the other graphics API.");
     }
 }
+
+/// How many allocations wgpu refused, for the log's rate limit.
+static ALLOC_FAILS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs `write`, turning a panic out of wgpu into a logged error.
+///
+/// wgpu's own helpers map the buffer they just made and unwrap the mapping:
+/// `DeviceExt::create_buffer_init` and `StagingBelt::write_buffer` both do.
+/// When the phone refused the allocation, that unwrap panics on the frame
+/// thread and the session ends with a backtrace inside wgpu's util (#28 on a
+/// Mali-G51, #25 on a PowerVR) even though the reason was already reported to
+/// `on_uncaptured_error` and there is nothing left to crash for. Returns
+/// false when `write` panicked.
+pub fn no_panic(what: &str, write: impl FnOnce()) -> bool {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+    if done.is_err() {
+        let n = ALLOC_FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n < 8 {
+            let gpu = ADAPTER.get().map(String::as_str).unwrap_or("unknown GPU");
+            log::error!(target: "rustudio::gpu", "{what}: the GPU on {gpu} refused the allocation; the editor kept running without it");
+        }
+        return false;
+    }
+    true
+}
+
+/// `DeviceExt::create_buffer_init` without the panic.
+///
+/// Same buffer, same bytes, same usage: what changes is what happens when the
+/// GPU cannot give us the memory. `create_buffer_init` maps the new buffer and
+/// unwraps the mapping, so a refused allocation takes the session down. Here
+/// the failure is logged and an unmapped buffer of the right size comes back:
+/// the draw that needed it is wrong until the next frame, everything else
+/// keeps running. (The failure itself still reaches `on_uncaptured_error`, so
+/// the Output panel names it once.)
+pub fn buffer_init(device: &wgpu::Device, desc: &wgpu::util::BufferInitDescriptor<'_>) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt as _;
+    let mut made = None;
+    if no_panic("buffer upload", || made = Some(device.create_buffer_init(desc))) {
+        if let Some(buffer) = made {
+            return buffer;
+        }
+    }
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: desc.label,
+        size: (desc.contents.len() as u64).max(wgpu::COPY_BUFFER_ALIGNMENT),
+        usage: desc.usage,
+        mapped_at_creation: false,
+    })
+}

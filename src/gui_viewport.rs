@@ -243,7 +243,7 @@ struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) c: 
         } else {
             vertices
         };
-        let buffer = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = rustudio_render::gpu_health::buffer_init(d, &wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(data),
             usage: wgpu::BufferUsages::VERTEX,

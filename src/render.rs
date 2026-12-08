@@ -1095,7 +1095,7 @@ impl MaterialArrays {
         let albedo = make("material albedo", wgpu::TextureFormat::Rgba8Unorm);
         let surface = make("material surface", wgpu::TextureFormat::Rgba8Unorm);
         let emission = make("material emission", wgpu::TextureFormat::R8Unorm);
-        let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let params_buf = rustudio_render::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("material params"),
             contents: bytemuck::cast_slice(&params),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -2760,7 +2760,7 @@ impl Renderer {
                 cull: Some(true),
                 storage: false,
                 count: verts.len() as u32,
-                vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                vbuf: rustudio_render::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
                     label: Some("mesh"),
                     contents: bytemuck::cast_slice(&verts),
                     usage: wgpu::BufferUsages::VERTEX,
@@ -3674,7 +3674,7 @@ impl Renderer {
             lo = lo.min(Vec3::from(v.pos));
             hi = hi.max(Vec3::from(v.pos));
         }
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vbuf = rustudio_render::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("terrain chunk"),
             contents: bytemuck::cast_slice(verts),
             usage: wgpu::BufferUsages::VERTEX,
@@ -5770,7 +5770,7 @@ impl Renderer {
                 color: colors.get(i).map(|c| c.to_array()).unwrap_or([0.0; 4]),
             })
             .collect();
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vbuf = rustudio_render::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("loaded mesh"),
             contents: bytemuck::cast_slice(&verts),
             usage: if storage {
@@ -5792,7 +5792,7 @@ impl Renderer {
     /// runtime/editable.rs) and returns the index for `custom_mesh`.
     pub fn add_mesh_vertices(&mut self, device: &wgpu::Device, verts: &[Vertex]) -> u32 {
         self.generation += 1;
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vbuf = rustudio_render::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("live mesh"),
             contents: bytemuck::cast_slice(verts),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,

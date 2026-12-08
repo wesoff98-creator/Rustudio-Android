@@ -20,7 +20,6 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use egui_wgpu::wgpu;
-use wgpu::util::DeviceExt;
 
 use rustudio_core::math::Xform;
 
@@ -211,7 +210,7 @@ impl SkinGpu {
             data.push(ws);
             data.push(ids.map(|b| f32::from_bits(b as u32)));
         }
-        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("skin source"),
             contents: bytemuck::cast_slice(&data),
             usage: wgpu::BufferUsages::STORAGE,

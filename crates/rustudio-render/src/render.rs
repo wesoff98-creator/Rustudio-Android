@@ -1887,7 +1887,7 @@ impl MaterialArrays {
         let albedo = make("material albedo", wgpu::TextureFormat::Rgba8Unorm);
         let surface = make("material surface", wgpu::TextureFormat::Rgba8Unorm);
         let emission = make("material emission and tint", wgpu::TextureFormat::Rg8Unorm);
-        let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let params_buf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("material params"),
             contents: bytemuck::cast_slice(&params),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -2466,7 +2466,7 @@ impl Mesh {
         }
         let (vdata, ibuf, remap, count) = match indexed {
             Some((unique, index)) => {
-                let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let ibuf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents: bytemuck::cast_slice(&index),
                     usage: wgpu::BufferUsages::INDEX,
@@ -2476,7 +2476,7 @@ impl Mesh {
             }
             None => (std::borrow::Cow::Borrowed(verts), None, None, verts.len() as u32),
         };
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vbuf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: bytemuck::cast_slice(&vdata),
             usage,
@@ -9142,7 +9142,7 @@ impl Renderer {
         let storage_bytes = verts.len().saturating_mul(std::mem::size_of::<Vertex>());
         let use_storage = storage && !verts.is_empty() && storage_bytes <= max_storage;
         let mesh = if use_storage {
-            let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            let vbuf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
                 label: Some("loaded mesh"),
                 contents: bytemuck::cast_slice(&verts),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
@@ -9158,7 +9158,7 @@ impl Renderer {
     /// Uploads ready-made vertices (an EditableMesh's live copy,
     /// runtime/editable.rs) and returns the index for `custom_mesh`.
     pub fn add_mesh_vertices(&mut self, device: &wgpu::Device, verts: &[Vertex]) -> u32 {
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vbuf = crate::gpu_health::buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some("live mesh"),
             contents: bytemuck::cast_slice(verts),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,

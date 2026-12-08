@@ -984,7 +984,13 @@ fn stage(
     data: &[u8],
 ) {
     if let Some(size) = wgpu::BufferSize::new(data.len() as u64) {
-        staging.write_buffer(encoder, target, 0, size).copy_from_slice(data);
+        // The belt maps the chunk it just made and unwraps the mapping: a
+        // phone that refused it panics on the frame thread (#25:
+        // world_gui.rs:985 on a PowerVR BXM-8-256) and the session ends. Keep
+        // the frame; the GUI/effect loses its vertices until the next one.
+        crate::gpu_health::no_panic("world GUI upload", || {
+            staging.write_buffer(encoder, target, 0, size).copy_from_slice(data);
+        });
     }
 }
 
