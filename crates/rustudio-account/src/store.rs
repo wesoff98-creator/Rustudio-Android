@@ -74,25 +74,101 @@ fn entry(user: &str) -> Result<keyring::Entry> {
 /// bytes, so Windows (which stores a password as UTF-16) fits twice as much.
 #[cfg(not(test))]
 pub(crate) fn load(user: &str) -> Result<Option<Vec<u8>>> {
-    match entry(user)?.get_secret() {
-        Ok(v) => Ok(Some(v)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.into()),
+    match entry(user) {
+        Ok(e) => match e.get_secret() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => fallback_load(user),
+            Err(e) => match fallback_load(user)? {
+                Some(v) => Ok(Some(v)),
+                None => Err(e.into()),
+            },
+        },
+        Err(e) => match fallback_load(user)? {
+            Some(v) => Ok(Some(v)),
+            None => Err(e),
+        },
     }
 }
 
 #[cfg(not(test))]
 pub(crate) fn save(user: &str, secret: &[u8]) -> Result<()> {
-    entry(user)?.set_secret(secret)?;
-    Ok(())
+    let keyring_result = match entry(user) {
+        Ok(e) => e.set_secret(secret).map_err(|e| Error::from(e)),
+        Err(e) => Err(e),
+    };
+    match keyring_result {
+        Ok(()) => Ok(()),
+        // The system keyring couldn't hold it (Android's Keystore store is the
+        // one that fails: a device with no unlocked keystore, or a build whose
+        // store won't initialise). A session Roblox just accepted must not be
+        // lost at the next launch, so it goes to a file only this app's uid can
+        // read instead. The keyring stays first whenever it works.
+        Err(e) => fallback_save(user, secret).map_err(|_| e),
+    }
 }
 
 #[cfg(not(test))]
 pub(crate) fn delete(user: &str) -> Result<()> {
+    fallback_delete(user);
     match entry(user)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+// ---------------------------------------------------------------- fallback
+
+/// Where a secret goes when the system keyring can't hold it: the app's own
+/// config folder, which on Android is the app's private storage (its sandbox
+/// is what protects it) and on a desktop is `~/.config/rustudio/credentials`.
+fn fallback_dir() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("RUSTUDIO_CREDENTIALS_DIR") {
+        if !p.is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("rustudio")
+        .join("credentials")
+}
+
+fn fallback_path(user: &str) -> std::path::PathBuf {
+    let safe: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    fallback_dir().join(if safe.is_empty() { "entry".to_string() } else { safe })
+}
+
+fn fallback_load(user: &str) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(fallback_path(user)) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error(format!("the saved session file can't be read: {e}"))),
+    }
+}
+
+fn fallback_save(user: &str, secret: &[u8]) -> Result<()> {
+    let dir = fallback_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| Error(format!("the session folder can't be made: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let path = fallback_path(user);
+    std::fs::write(&path, secret).map_err(|e| Error(format!("the session file can't be written: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn fallback_delete(user: &str) {
+    let _ = std::fs::remove_file(fallback_path(user));
 }
 
 #[cfg(test)]
